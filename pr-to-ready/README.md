@@ -4,12 +4,12 @@ A GitHub composite action that collapses a PR's development branch into a single
 
 ## Overview
 
-This action is designed for teams that want to bring Pull Requests into the [Takt](https://www.lakruzz.com/stories/takt/) workflow. It bridges the gap between GitHub's PR-centric model and the Takt single-piece-flow: on PR approval the entire commit history on the development branch is squashed into one clean, fast-forward-able commit and placed on a `ready/*` branch, exactly as `gh tt deliver` would do for an issue branch.
+This action is designed for teams that want to bring Pull Requests into the [Takt](https://www.lakruzz.com/stories/takt/) workflow. It bridges the gap between GitHub's PR-centric model and the Takt single-piece-flow: on PR approval or a `ready` review, the entire commit history on the development branch is squashed into one clean, fast-forward-able commit and placed on a `ready/*` branch, exactly as `gh tt deliver` would do for an issue branch.
 
 The workflow is:
 
 1. A developer opens a PR from a feature branch targeting `main`.
-2. A reviewer approves the PR (or a maintainer triggers a `workflow_dispatch`).
+2. A reviewer approves the PR, an owner, member, or collaborator submits a commented review containing only `ready`, or a maintainer triggers a `workflow_dispatch`.
 3. `pr-to-ready` kicks in, squashes the PR's commits into a single synthetic commit parented on `origin/main`, and pushes it to `ready/<head-branch>`.
 4. The `ready-to-trunk` workflow picks up the `ready/*` push and fast-forward merges it to `main`, then performs cleanup.
 
@@ -68,7 +68,7 @@ jobs:
 
 ## How it works
 
-1. **Gate check** – The action verifies that the event is either a `workflow_dispatch` (requires `pr_number` input) or a `pull_request_review` event where the review state is `approved`, the PR targets `main`, and the PR is from the same repository (not a fork).
+1. **Gate check** – The action verifies that the event is either a `workflow_dispatch` (requires `pr_number` input) or a `pull_request_review` event where the review is approved or is a commented review containing only `ready` from an owner, member, or collaborator. The keyword is case-insensitive and surrounding whitespace is ignored. The PR must be open, target `main`, and originate from the same repository (not a fork). This is a submitted review, not an ordinary PR conversation comment. GitHub author association does not guarantee write access.
 2. **PR context** – Resolves the PR number, title, head ref, and head SHA from the event payload or via `gh pr view`.
 3. **Synthetic commit** – Creates a new commit whose tree matches the PR's head tree but whose parent is `origin/main`, so it is always fast-forward-able. The commit message is the PR title (with any `[WIP]` prefix stripped), followed by `- resolves #<PR_NUMBER>`, and a log of the original commits for traceability.
 4. **Push** – Force-pushes the synthetic commit to `ready/<head-branch>`.
@@ -78,7 +78,7 @@ jobs:
 The action is a no-op (exits with an annotated failure message) when:
 
 - The triggering event is not `workflow_dispatch` or `pull_request_review`.
-- The review state is not `approved`.
+- The review is neither approved nor an eligible `ready` review.
 - The PR does not target `main`.
 - The PR is not open.
 - The PR originates from a fork.

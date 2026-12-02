@@ -16,17 +16,23 @@ if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
   summary "🏃‍♀️ Triggered by workflow_dispatch"
 elif [[ "$EVENT_NAME" == "pull_request_review" ]]; then
   REVIEW_STATE=$(jq -r '.review.state // empty' "$EVENT_PATH")
+  REVIEW_BODY=$(jq -r '(.review.body // "") | gsub("^\\s+|\\s+$"; "") | ascii_downcase' "$EVENT_PATH")
+  REVIEW_ASSOCIATION=$(jq -r '.review.author_association // empty' "$EVENT_PATH")
   PR_BASE_REF=$(jq -r '.pull_request.base.ref // empty' "$EVENT_PATH")
   PR_STATE=$(jq -r '.pull_request.state // empty' "$EVENT_PATH")
   PR_HEAD_REPO=$(jq -r '.pull_request.head.repo.full_name // empty' "$EVENT_PATH")
 
-  if [[ "$REVIEW_STATE" == "approved" &&
+  if [[ ( "$REVIEW_STATE" == "approved" ||
+          ( "$REVIEW_STATE" == "commented" && "$REVIEW_BODY" == "ready" &&
+            ( "$REVIEW_ASSOCIATION" == "OWNER" || "$REVIEW_ASSOCIATION" == "MEMBER" ||
+              "$REVIEW_ASSOCIATION" == "COLLABORATOR" ) ) ) &&
         "$PR_BASE_REF" == "main" &&
         "$PR_STATE" == "open" &&
         "$PR_HEAD_REPO" == "$REPOSITORY" ]]; then
-    summary "🏃‍♀️ Triggered by approved same-repo PR review to main"
+    summary "🏃‍♀️ Triggered by approved review or review comment containing only the keyword 'ready'"
   else
-    summary "  review_state='$REVIEW_STATE' (expected 'approved')"
+    summary "  review_state='$REVIEW_STATE' (expected 'approved' or a trusted 'ready' comment)"
+    summary "  review_association='$REVIEW_ASSOCIATION' (ready comments require OWNER, MEMBER, or COLLABORATOR)"
     summary "  pr_base_ref='$PR_BASE_REF' (expected 'main')"
     summary "  pr_state='$PR_STATE' (expected 'open')"
     summary "  pr_head_repo='$PR_HEAD_REPO' (expected '$REPOSITORY')"
