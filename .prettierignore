@@ -17,6 +17,9 @@ vendor/
 .git/
 .github/
 
+# mkissue
+.issues/
+
 # OS/IDE
 .DS_Store
 .vscode/
