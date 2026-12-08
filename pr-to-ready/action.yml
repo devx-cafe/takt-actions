@@ -21,5 +21,6 @@ runs:
       env:
         INPUT_USER_NAME: ${{ inputs.user_name }}
         INPUT_USER_EMAIL: ${{ inputs.user_email }}
+        GH_TOKEN: ${{ env.GH_TOKEN || env.GITHUB_TOKEN || github.token }}
       shell: bash
       run: ${{ github.action_path }}/pr_to_ready.ah

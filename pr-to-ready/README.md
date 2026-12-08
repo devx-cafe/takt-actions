@@ -68,16 +68,15 @@ jobs:
 
 ## How it works
 
-1. **Gate check** – The action verifies that the event is either a `workflow_dispatch` (requires `pr_number` input) or a `pull_request_review` event where the review is approved or is a commented review containing only `ready` from an owner, member, or collaborator. The keyword is case-insensitive and surrounding whitespace is ignored. The PR must be open, target `main`, and originate from the same repository (not a fork). This is a submitted review, not an ordinary PR conversation comment. GitHub author association does not guarantee write access.
+1. **Gate check** – The action verifies that the event is either a `workflow_dispatch` (requires `pr_number` input) or a `pull_request_review` event where the review is approved or is a commented review containing only `ready` from an owner, member, or collaborator, or from a reviewer whose live association (re-read from the reviews API) is owner, member, or collaborator, or whose live repository permission (queried via the GitHub API) is `write`, `maintain`, or `admin` — the webhook author association can under-report org or team access (e.g. `CONTRIBUTOR`). The keyword is case-insensitive and surrounding whitespace is ignored. The PR must be open, target `main`, and originate from the same repository (not a fork). This is a submitted review, not an ordinary PR conversation comment. GitHub author association does not guarantee write access.
 2. **PR context** – Resolves the PR number, title, head ref, and head SHA from the event payload or via `gh pr view`.
 3. **Synthetic commit** – Creates a new commit whose tree matches the PR's head tree but whose parent is `origin/main`, so it is always fast-forward-able. The commit message is the PR title (with any `[WIP]` prefix stripped), followed by `- resolves #<PR_NUMBER>`, and a log of the original commits for traceability.
 4. **Push** – Force-pushes the synthetic commit to `ready/<head-branch>`.
 
 ## Guard conditions
 
-The action is a no-op (exits with an annotated failure message) when:
+The action fails explicitly (with an explanation in the step summary and logs) when a pull request review does not satisfy delivery guard conditions:
 
-- The triggering event is not `workflow_dispatch` or `pull_request_review`.
 - The review is neither approved nor an eligible `ready` review.
 - The PR does not target `main`.
 - The PR is not open.

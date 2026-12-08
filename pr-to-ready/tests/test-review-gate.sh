@@ -16,6 +16,14 @@ esac
 EOF
 chmod +x "$TEST_DIR/bin/git"
 
+cat > "$TEST_DIR/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+[[ "${TEST_GH_PERMISSION:-}" == "error" ]] && { echo "gh: HTTP 401" >&2; exit 1; }
+if [[ "$*" == *"/reviews/"* ]]; then echo "${TEST_GH_ASSOCIATION:-CONTRIBUTOR}"; exit 0; fi
+echo "${TEST_GH_PERMISSION:-none}"
+EOF
+chmod +x "$TEST_DIR/bin/gh"
+
 export PATH="$TEST_DIR/bin:$PATH"
 export TEST_GIT_LOG="$TEST_DIR/git.log"
 export GITHUB_ACTION_PATH="$ACTION_PATH"
@@ -30,7 +38,7 @@ check_review() {
   local expected=$1 state=$2 body=$3 association=$4 base=${5:-main} pr_state=${6:-open} head_repo=${7:-example/repo}
   jq -n --arg state "$state" --arg body "$body" --arg association "$association" \
     --arg base "$base" --arg pr_state "$pr_state" --arg head_repo "$head_repo" \
-    '{review: {state: $state, body: $body, author_association: $association},
+    '{review: {id: 7, state: $state, body: $body, author_association: $association, user: {login: "tester"}},
       pull_request: {number: 1, title: "Test", state: $pr_state, base: {ref: $base},
         head: {ref: "copilot/test", sha: "head-sha", repo: {full_name: $head_repo}}}}' > "$GITHUB_EVENT_PATH"
   : > "$TEST_GIT_LOG"
@@ -46,6 +54,9 @@ check_review() {
   fi
   if [[ "$actual" == accepted ]]; then
     grep -q '^push origin ' "$TEST_GIT_LOG"
+  elif [[ "$actual" == rejected ]]; then
+    grep -q "No pr-to-ready delivery:" "$TEST_DIR/output"
+    grep -q "Delivery blocked:" "$GITHUB_STEP_SUMMARY"
   elif grep -q '^push origin ' "$TEST_GIT_LOG"; then
     echo "Rejected review unexpectedly pushed a branch" >&2
     exit 1
@@ -61,6 +72,12 @@ check_review rejected commented "ready to merge" OWNER
 check_review rejected commented "" OWNER
 check_review rejected commented "ready" NONE
 check_review rejected commented "ready" CONTRIBUTOR
+TEST_GH_ASSOCIATION=MEMBER check_review accepted commented "ready" CONTRIBUTOR
+TEST_GH_PERMISSION=admin check_review accepted commented "ready" CONTRIBUTOR
+TEST_GH_PERMISSION=write check_review accepted commented "ready" CONTRIBUTOR
+TEST_GH_PERMISSION=read check_review rejected commented "ready" CONTRIBUTOR
+TEST_GH_PERMISSION=error check_review rejected commented "ready" CONTRIBUTOR
+TEST_GH_PERMISSION=admin check_review rejected commented "not ready" CONTRIBUTOR
 check_review rejected changes_requested "ready" OWNER
 check_review rejected commented "ready" OWNER develop
 check_review rejected commented "ready" OWNER main closed

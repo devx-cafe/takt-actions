@@ -15,28 +15,71 @@ REPOSITORY="${REPOSITORY_OVERRIDE:-$GITHUB_REPOSITORY}"
 if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
   summary "🏃‍♀️ Triggered by workflow_dispatch"
 elif [[ "$EVENT_NAME" == "pull_request_review" ]]; then
-  REVIEW_STATE=$(jq -r '.review.state // empty' "$EVENT_PATH")
+  REVIEW_STATE=$(jq -r '(.review.state // "") | ascii_downcase' "$EVENT_PATH")
   REVIEW_BODY=$(jq -r '(.review.body // "") | gsub("^\\s+|\\s+$"; "") | ascii_downcase' "$EVENT_PATH")
-  REVIEW_ASSOCIATION=$(jq -r '.review.author_association // empty' "$EVENT_PATH")
+  REVIEW_ASSOCIATION=$(jq -r '(.review.author_association // "") | ascii_upcase' "$EVENT_PATH")
   PR_BASE_REF=$(jq -r '.pull_request.base.ref // empty' "$EVENT_PATH")
-  PR_STATE=$(jq -r '.pull_request.state // empty' "$EVENT_PATH")
-  PR_HEAD_REPO=$(jq -r '.pull_request.head.repo.full_name // empty' "$EVENT_PATH")
+  PR_STATE=$(jq -r '(.pull_request.state // "") | ascii_downcase' "$EVENT_PATH")
+  PR_HEAD_REPO=$(jq -r '.pull_request.head.repo.full_name // .repository.full_name // empty' "$EVENT_PATH")
+  REPOSITORY=$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]')
+  PR_HEAD_REPO=$(printf '%s' "$PR_HEAD_REPO" | tr '[:upper:]' '[:lower:]')
 
-  if [[ ( "$REVIEW_STATE" == "approved" ||
-          ( "$REVIEW_STATE" == "commented" && "$REVIEW_BODY" == "ready" &&
-            ( "$REVIEW_ASSOCIATION" == "OWNER" || "$REVIEW_ASSOCIATION" == "MEMBER" ||
-              "$REVIEW_ASSOCIATION" == "COLLABORATOR" ) ) ) &&
+  REVIEW_LOGIN=$(jq -r '.review.user.login // empty' "$EVENT_PATH")
+  REVIEW_ID=$(jq -r '.review.id // empty' "$EVENT_PATH")
+  PR_NUMBER_EVENT=$(jq -r '.pull_request.number // empty' "$EVENT_PATH")
+  REVIEWER_PERMISSION="n/a"
+  LOOKUP_ERROR=""
+
+  # The webhook author_association can under-report org/team based access (e.g. CONTRIBUTOR for an
+  # org admin), so re-read it live and, failing that, fall back to the reviewer's repository permission.
+  if [[ "$REVIEW_STATE" == "commented" && "$REVIEW_BODY" == "ready" &&
+        "$REVIEW_ASSOCIATION" != "OWNER" && "$REVIEW_ASSOCIATION" != "MEMBER" &&
+        "$REVIEW_ASSOCIATION" != "COLLABORATOR" ]]; then
+    if [[ -n "$REVIEW_ID" && -n "$PR_NUMBER_EVENT" ]]; then
+      if LIVE_ASSOCIATION=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER_EVENT/reviews/$REVIEW_ID" --jq '.author_association' 2>&1); then
+        REVIEW_ASSOCIATION=$(printf '%s' "$LIVE_ASSOCIATION" | tr '[:lower:]' '[:upper:]')
+      else
+        LOOKUP_ERROR="reviews API: $LIVE_ASSOCIATION"
+      fi
+    fi
+    if [[ "$REVIEW_ASSOCIATION" != "OWNER" && "$REVIEW_ASSOCIATION" != "MEMBER" &&
+          "$REVIEW_ASSOCIATION" != "COLLABORATOR" && -n "$REVIEW_LOGIN" ]]; then
+      if ! REVIEWER_PERMISSION=$(gh api "repos/$REPOSITORY/collaborators/$REVIEW_LOGIN/permission" --jq '.permission' 2>&1); then
+        LOOKUP_ERROR="$LOOKUP_ERROR; permission API: $REVIEWER_PERMISSION"
+        REVIEWER_PERMISSION="unknown"
+      fi
+    fi
+  fi
+
+  APPROVED_REVIEW=false
+  ELIGIBLE_READY_COMMENT=false
+  if [[ "$REVIEW_STATE" == "approved" ]]; then
+    APPROVED_REVIEW=true
+  elif [[ "$REVIEW_STATE" == "commented" && "$REVIEW_BODY" == "ready" &&
+          ( "$REVIEW_ASSOCIATION" == "OWNER" || "$REVIEW_ASSOCIATION" == "MEMBER" ||
+            "$REVIEW_ASSOCIATION" == "COLLABORATOR" ||
+            "$REVIEWER_PERMISSION" == "admin" || "$REVIEWER_PERMISSION" == "maintain" ||
+            "$REVIEWER_PERMISSION" == "write" ) ]]; then
+    ELIGIBLE_READY_COMMENT=true
+  fi
+
+  if [[ ( "$APPROVED_REVIEW" == "true" || "$ELIGIBLE_READY_COMMENT" == "true" ) &&
         "$PR_BASE_REF" == "main" &&
         "$PR_STATE" == "open" &&
         "$PR_HEAD_REPO" == "$REPOSITORY" ]]; then
     summary "🏃‍♀️ Triggered by approved review or review comment containing only the keyword 'ready'"
   else
-    summary "  review_state='$REVIEW_STATE' (expected 'approved' or a trusted 'ready' comment)"
-    summary "  review_association='$REVIEW_ASSOCIATION' (ready comments require OWNER, MEMBER, or COLLABORATOR)"
-    summary "  pr_base_ref='$PR_BASE_REF' (expected 'main')"
-    summary "  pr_state='$PR_STATE' (expected 'open')"
-    summary "  pr_head_repo='$PR_HEAD_REPO' (expected '$REPOSITORY')"
-    fail "Skipping delivery for event '$EVENT_NAME' due to guard conditions"
+    summary "❌ Delivery blocked: the pull request review did not satisfy the pr-to-ready guard conditions."
+    summary "  review state: '$REVIEW_STATE'"
+    summary "  review body: '$REVIEW_BODY'"
+    summary "  review association: '$REVIEW_ASSOCIATION'"
+    summary "  reviewer '$REVIEW_LOGIN' live permission: '$REVIEWER_PERMISSION'"
+    [[ -z "$LOOKUP_ERROR" ]] || summary "  lookup errors: $LOOKUP_ERROR"
+    summary "  PR base: '$PR_BASE_REF' (required: 'main')"
+    summary "  PR state: '$PR_STATE' (required: 'open')"
+    summary "  PR head repository: '$PR_HEAD_REPO' (required: '$REPOSITORY')"
+    summary "  Delivery is allowed for: an approval, or a trusted 'ready' comment on an open PR targeting main from the same repository."
+    fail "No pr-to-ready delivery: review state='$REVIEW_STATE', body='$REVIEW_BODY', association='$REVIEW_ASSOCIATION', permission='$REVIEWER_PERMISSION', base='$PR_BASE_REF', PR state='$PR_STATE', head repository='$PR_HEAD_REPO'."
   fi
 else
   fail "Event '$EVENT_NAME' is not supported for PR delivery"
